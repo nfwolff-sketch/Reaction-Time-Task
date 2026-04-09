@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Reaction Time Task</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation"></script>
+    <style>
+        body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f8f9fa; }
+        .screen { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; width: 100vw; position: absolute; top: 0; left: 0; }
+        
+        /* Welcome Screen */
+        #welcome-screen { background: #ffffff; z-index: 10; }
+        .input-group { margin: 20px; }
+        input { padding: 12px; font-size: 16px; border-radius: 8px; border: 1px solid #ced4da; width: 250px; }
+        
+        /* Task Screen */
+        #task-screen { display: none; background: #ffffff; cursor: crosshair; }
+        canvas { display: block; }
+        
+        /* Results Screen */
+        #results-screen { display: none; background: #f8f9fa; overflow-y: auto; text-align: center; }
+        #chart-container { width: 85%; max-width: 800px; background: white; padding: 20px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); margin-top: 20px; }
+        
+        /* Buttons */
+        button { padding: 12px 30px; font-size: 18px; cursor: pointer; background: #007bff; color: white; border: none; border-radius: 8px; transition: background 0.2s; }
+        button:hover { background: #0056b3; }
+        
+        h1 { color: #343a40; margin-bottom: 10px; }
+        p { color: #6c757d; max-width: 600px; line-height: 1.6; }
+    </style>
+</head>
+<body>
+
+    <div id="welcome-screen" class="screen">
+        <h1>Reaction Time Task</h1>
+        <p>You will see 10 red circles appear randomly. Click them as fast as you can to record your response time.</p>
+        <div class="input-group">
+            <input type="text" id="participant-id" placeholder="Enter Participant ID">
+        </div>
+        <button id="start-btn">Start Task</button>
+    </div>
+
+    <div id="task-screen" class="screen">
+        <canvas id="taskCanvas"></canvas>
+    </div>
+
+    <div id="results-screen" class="screen">
+        <h1>Task Complete</h1>
+        <p id="user-stats">Syncing data and generating your feedback chart...</p>
+        <div id="chart-container">
+            <canvas id="resultsChart"></canvas>
+        </div>
+        <button onclick="location.reload()" style="margin-top: 20px;">Restart Experiment</button>
+    </div>
+
+    <script>
+        // --- CONSTANTS ---
+        const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbzl8Efz99-o1AvWLhCmkhacHbU2sfDjGcLn00mw8TmoqBPWrk8gyBlhPU1nuS1-K-gcNg/exec";
+        const TOTAL_TRIALS = 10;
+        const CIRCLE_RADIUS = 50;
+        const INTER_TRIAL_INTERVAL = 500; // ms
+
+        // --- EXPERIMENT STATE ---
+        let participantId = "";
+        let trialsData = [];
+        let currentTrial = 0;
+        let startTime, circleX, circleY;
+
+        const canvas = document.getElementById('taskCanvas');
+        const ctx = canvas.getContext('2d');
+
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // 1. PHASE 3 START: Handle ID and Transition
+        document.getElementById('start-btn').addEventListener('click', () => {
+            const inputVal = document.getElementById('participant-id').value.trim();
+            // Assign random alphanumeric ID if blank
+            participantId = inputVal || Math.random().toString(36).substring(2, 8).toUpperCase();
+            
+            document.getElementById('welcome-screen').style.display = 'none';
+            document.getElementById('task-screen').style.display = 'flex';
+            startTrial();
+        });
+
+        // 2. PHASE 3 TASK: Loop 10 trials
+        function startTrial() {
+            if (currentTrial >= TOTAL_TRIALS) {
+                endExperiment();
+                return;
+            }
+
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            setTimeout(() => {
+                // Randomly position circle within screen bounds
+                circleX = Math.random() * (canvas.width - CIRCLE_RADIUS * 2) + CIRCLE_RADIUS;
+                circleY = Math.random() * (canvas.height - CIRCLE_RADIUS * 2) + CIRCLE_RADIUS;
+
+                ctx.beginPath();
+                ctx.arc(circleX, circleY, CIRCLE_RADIUS, 0, Math.PI * 2);
+                ctx.fillStyle = "#dc3545";
+                ctx.fill();
+                ctx.closePath();
+                
+                startTime = performance.now();
+            }, INTER_TRIAL_INTERVAL);
+        }
+
+        canvas.addEventListener('mousedown', (e) => {
+            if (!startTime) return;
+
+            const rect = canvas.getBoundingClientRect();
+            const mouseX = e.clientX - rect.left;
+            const mouseY = e.clientY - rect.top;
+            const distance = Math.sqrt((mouseX - circleX)**2 + (mouseY - circleY)**2);
+
+            if (distance < CIRCLE_RADIUS) {
+                const rt = Math.round(performance.now() - startTime);
+                trialsData.push({
+                    Participant_ID: participantId,
+                    Trial_Number: currentTrial + 1,
+                    Reaction_Time: rt
+                });
+                
+                startTime = null; 
+                currentTrial++;
+                startTrial();
+            }
+        });
+
+        // 3. PHASE 3 & 4: Submission and Visualization
+        async function endExperiment() {
+            document.getElementById('task-screen').style.display = 'none';
+            document.getElementById('results-screen').style.display = 'flex';
+
+            const userAverage = trialsData.reduce((a, b) => a + b.Reaction_Time, 0) / TOTAL_TRIALS;
+
+            // POST Data to Google Sheet
+            for (const trial of trialsData) {
+                try {
+                    await fetch(WEB_APP_URL, {
+                        method: "POST",
+                        mode: "no-cors", 
+                        body: JSON.stringify(trial)
+                    });
+                } catch (err) {
+                    console.error("Error posting data:", err);
+                }
+            }
+
+            // GET Historical Data for Chart
+            try {
+                const response = await fetch(WEB_APP_URL);
+                const history = await response.json();
+                
+                document.getElementById('user-stats').innerHTML = 
+                    `Participant: <strong>${participantId}</strong> | Your Average RT: <strong>${userAverage.toFixed(2)}ms</strong>`;
+                
+                plotResults(history, userAverage);
+            } catch (err) {
+                document.getElementById('user-stats').innerText = "Data saved! (Comparison chart unavailable)";
+                console.error("Error fetching data:", err);
+            }
+        }
+
+        function plotResults(allData, userAvg) {
+            const binSize = 50;
+            const bins = {};
+            
+            // Create histogram bins
+            const maxVal = Math.max(...allData, 1000);
+            for (let i = 0; i <= maxVal; i += binSize) bins[i] = 0;
+
+            allData.forEach(rt => {
+                const bin = Math.floor(rt / binSize) * binSize;
+                if (bins[bin] !== undefined) bins[bin]++;
+            });
+
+            new Chart(document.getElementById('resultsChart'), {
+                type: 'bar',
+                data: {
+                    labels: Object.keys(bins).map(b => b + "ms"),
+                    datasets: [{
+                        label: 'All Historical Reaction Times',
+                        data: Object.values(bins),
+                        backgroundColor: 'rgba(0, 123, 255, 0.5)',
+                        borderColor: '#007bff',
+                        borderWidth: 1,
+                        barPercentage: 1.0,
+                        categoryPercentage: 1.0
+                    }]
+                },
+                options: {
+                    scales: {
+                        x: { title: { display: true, text: 'Reaction Time (ms)' } },
+                        y: { title: { display: true, text: 'Frequency' } }
+                    },
+                    plugins: {
+                        annotation: {
+                            annotations: {
+                                userLine: {
+                                    type: 'line',
+                                    xMin: userAvg / binSize,
+                                    xMax: userAvg / binSize,
+                                    borderColor: '#dc3545',
+                                    borderWidth: 4,
+                                    label: {
+                                        display: true,
+                                        content: 'YOU',
+                                        backgroundColor: '#dc3545',
+                                        position: 'start'
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    </script>
+</body>
+</html>
